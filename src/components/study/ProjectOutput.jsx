@@ -34,8 +34,8 @@ export default function ProjectOutput({ project, loading, onRegenerate }) {
 
   if (loading) return (
     <div style={{ padding: 20, textAlign: 'center', background: 'white', borderRadius: 12 }}>
-      <div style={{ fontSize: 22 }}>Generating project…</div>
-      <div style={{ color: '#666' }}>This runs locally in the frontend for demo purposes.</div>
+      <div style={{ fontSize: 22 }}>Generating project with AI...</div>
+      <div style={{ color: '#666' }}>Gemini is analyzing your study material and creating a detailed project plan.</div>
     </div>
   );
 

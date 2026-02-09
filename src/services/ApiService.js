@@ -1,9 +1,4 @@
-import axios from "axios";
+// Legacy API service - all AI operations now go through src/services/gemini.js
+// using the Google Generative AI SDK directly.
 
-const API_BASE = "http://localhost:8000/api";
-
-export const startInterview = (data) =>
-  axios.post(`${API_BASE}/interview/start`, data);
-
-export const nextQuestion = (data) =>
-  axios.post(`${API_BASE}/interview/next`, data);
+export { askGemini, askGeminiJSON, createChat } from './gemini';

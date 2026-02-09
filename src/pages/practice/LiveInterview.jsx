@@ -1,7 +1,7 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import InterviewChat from '../../components/practice/InterviewChat';
 import CurrentQuestionPanel from '../../components/practice/CurrentQuestionPanel';
-import { nowTimestamp, generateQuestion } from '../../utils/practiceUtils';
+import { nowTimestamp, createInterviewSession, generateQuestionFallback } from '../../utils/practiceUtils';
 
 export default function LiveInterview({ config, onComplete }) {
   const [transcript, setTranscript] = useState([]);
@@ -10,22 +10,52 @@ export default function LiveInterview({ config, onComplete }) {
   const [answer, setAnswer] = useState('');
   const [timeLeft, setTimeLeft] = useState(`${config.duration}:00`);
   const [secondsLeft, setSecondsLeft] = useState(config.duration * 60);
+  const [aiThinking, setAiThinking] = useState(false);
   const timerRef = useRef(null);
+  const sessionRef = useRef(null);
+  const transcriptRef = useRef([]);
+  const finishedRef = useRef(false);
 
-  useEffect(()=>{
-    // initialize first question
-    const q = generateQuestion(0, config);
-    setCurrentQuestion(q);
-    setTranscript([{ speaker: 'AI', text: q, time: nowTimestamp() }]);
-    setStep(0);
+  // Keep transcriptRef in sync for the timer callback
+  useEffect(() => {
+    transcriptRef.current = transcript;
+  }, [transcript]);
 
-    // start countdown
+  const handleFinish = useCallback(() => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    clearInterval(timerRef.current);
+    onComplete({ transcript: transcriptRef.current, config });
+  }, [config, onComplete]);
+
+  useEffect(() => {
+    // Create a Gemini-powered interview session
+    sessionRef.current = createInterviewSession(config);
+
+    async function initInterview() {
+      setAiThinking(true);
+      try {
+        const firstQ = await sessionRef.current.getFirstQuestion();
+        setCurrentQuestion(firstQ);
+        setTranscript([{ speaker: 'AI', text: firstQ, time: nowTimestamp() }]);
+      } catch (err) {
+        console.error('Failed to get first question from Gemini, using fallback:', err);
+        const fallbackQ = generateQuestionFallback(0, config);
+        setCurrentQuestion(fallbackQ);
+        setTranscript([{ speaker: 'AI', text: fallbackQ, time: nowTimestamp() }]);
+      }
+      setAiThinking(false);
+      setStep(0);
+    }
+
+    initInterview();
+
+    // Start countdown
     setSecondsLeft(config.duration * 60);
-    timerRef.current = setInterval(()=>{
-      setSecondsLeft(s => {
+    timerRef.current = setInterval(() => {
+      setSecondsLeft((s) => {
         if (s <= 1) {
           clearInterval(timerRef.current);
-          // finish
           handleFinish();
           return 0;
         }
@@ -33,52 +63,56 @@ export default function LiveInterview({ config, onComplete }) {
       });
     }, 1000);
 
-    return ()=> clearInterval(timerRef.current);
+    return () => clearInterval(timerRef.current);
   }, []);
 
-  useEffect(()=>{
-    const m = Math.floor(secondsLeft/60).toString().padStart(2,'0');
-    const s = (secondsLeft%60).toString().padStart(2,'0');
+  useEffect(() => {
+    const m = Math.floor(secondsLeft / 60).toString().padStart(2, '0');
+    const s = (secondsLeft % 60).toString().padStart(2, '0');
     setTimeLeft(`${m}:${s}`);
   }, [secondsLeft]);
 
   const pushTranscript = (speaker, text) => {
-    setTranscript(prev => [...prev, { speaker, text, time: nowTimestamp() }]);
+    setTranscript((prev) => [...prev, { speaker, text, time: nowTimestamp() }]);
   };
 
-  const handleSubmit = (action) => {
-    if (action === 'submit') {
-      // save user answer
-      if (answer.trim()) pushTranscript('You', answer.trim());
-      setAnswer('');
-    } else if (action === 'skip') {
+  const handleSubmit = async (action) => {
+    const skipped = action === 'skip';
+    const userAnswer = answer.trim();
+
+    if (action === 'submit' && userAnswer) {
+      pushTranscript('You', userAnswer);
+    } else if (skipped) {
       pushTranscript('You', '(skipped)');
     }
+    setAnswer('');
 
-    // generate next question
     const nextStep = step + 1;
     setStep(nextStep);
-    const q = generateQuestion(nextStep, config);
-    pushTranscript('AI', q);
-    setCurrentQuestion(q);
 
-    // small adaptive behavior: if step is deep, insert probing follow-up
-    if (nextStep === 3) {
-      const follow = `Can you show a brief example or pseudo-code that illustrates your approach?`;
-      setTimeout(()=> pushTranscript('AI', follow), 800);
-    }
-
-    // Stop when final question answered (heuristic)
+    // End interview after enough questions
     if (nextStep >= 9) {
-      // end interview after short delay
-      setTimeout(()=> handleFinish(), 500);
+      setTimeout(() => handleFinish(), 300);
+      return;
     }
-  };
 
-  const handleFinish = () => {
-    clearInterval(timerRef.current);
-    // call onComplete with transcript and config
-    onComplete({ transcript, config });
+    // Get next question from Gemini
+    setAiThinking(true);
+    try {
+      const nextQ = await sessionRef.current.getNextQuestion(
+        skipped ? '' : userAnswer,
+        nextStep,
+        skipped
+      );
+      pushTranscript('AI', nextQ);
+      setCurrentQuestion(nextQ);
+    } catch (err) {
+      console.error('Failed to get next question from Gemini, using fallback:', err);
+      const fallbackQ = generateQuestionFallback(nextStep, config);
+      pushTranscript('AI', fallbackQ);
+      setCurrentQuestion(fallbackQ);
+    }
+    setAiThinking(false);
   };
 
   return (
@@ -88,7 +122,14 @@ export default function LiveInterview({ config, onComplete }) {
       </div>
 
       <div>
-        <CurrentQuestionPanel question={currentQuestion} answer={answer} setAnswer={setAnswer} onSubmit={handleSubmit} timeLeft={timeLeft} />
+        <CurrentQuestionPanel
+          question={currentQuestion}
+          answer={answer}
+          setAnswer={setAnswer}
+          onSubmit={handleSubmit}
+          timeLeft={timeLeft}
+          aiThinking={aiThinking}
+        />
       </div>
     </div>
   );

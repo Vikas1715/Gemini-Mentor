@@ -6,63 +6,101 @@ import LogicProblemMode from '../components/debugger/LogicProblemMode';
 import MixedMode from '../components/debugger/MixedMode';
 import SmartAddOns from '../components/debugger/SmartAddOns';
 import AIResponseDisplay from '../components/debugger/AIResponseDisplay';
+import { askGeminiJSON } from '../services/gemini';
 
 export default function ThinkingDebugger() {
   const [problemType, setProblemType] = useState(null);
   const [smartAddOns, setSmartAddOns] = useState({});
   const [aiResponse, setAiResponse] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   const handleProblemTypeSelect = (type) => {
     setProblemType(type);
-    setAiResponse(null); // Reset response when changing problem type
+    setAiResponse(null);
+    setError(null);
   };
+
+  function buildDebugPrompt(problemData, addOns) {
+    let prompt = `You are an expert debugging assistant. Analyze the following problem and respond ONLY with valid JSON (no markdown, no extra text) matching this exact structure:
+{
+  "understanding": "string - A clear restatement of what the user is trying to do and what went wrong",
+  "analysis": ["string array - 3-5 key observations about the problem"],
+  "mistake": "string - The specific mistake or root cause identified",
+  "solution": "string - The corrected code or solution",
+  "explanation": ["string array - 4-6 step-by-step explanation points"],
+  "tips": ["string array - 3-5 practical tips and best practices"]
+}
+
+`;
+    if (problemData.type === 'code') {
+      prompt += `PROBLEM TYPE: Code Debugging
+Language: ${problemData.language}
+Error Type: ${problemData.errorType}
+Debugging Depth: ${problemData.debuggingDepth}
+${problemData.errorMessage ? `Error Message: ${problemData.errorMessage}` : ''}
+${problemData.expectedOutput ? `Expected Output: ${problemData.expectedOutput}` : ''}
+${problemData.actualOutput ? `Actual Output: ${problemData.actualOutput}` : ''}
+
+CODE:
+\`\`\`${problemData.language}
+${problemData.code}
+\`\`\``;
+    } else if (problemData.type === 'math') {
+      prompt += `PROBLEM TYPE: Mathematical Problem
+Category: ${problemData.category}
+Difficulty: ${problemData.difficulty}
+Preferred Reasoning Style: ${problemData.reasoningStyle}
+
+PROBLEM: ${problemData.problem}
+${problemData.yourAnswer ? `USER'S ANSWER/APPROACH: ${problemData.yourAnswer}` : ''}`;
+    } else if (problemData.type === 'logic') {
+      prompt += `PROBLEM TYPE: Logical / Reasoning Problem
+Reasoning Type: ${problemData.reasoningType}
+Thinking Level: ${problemData.thinkingLevel}
+Preferred Method: ${problemData.preferredMethod}
+
+PROBLEM: ${problemData.problemStatement}
+${problemData.yourLogic ? `USER'S LOGIC/ANSWER: ${problemData.yourLogic}` : ''}`;
+    } else if (problemData.type === 'mixed') {
+      prompt += `PROBLEM TYPE: Mixed Mode (Code + Logic)
+Problem Category: ${problemData.problemType}
+Language: ${problemData.language}
+Complexity: ${problemData.complexity}
+Explanation Focus: ${problemData.explainationStyle}
+
+PROBLEM STATEMENT: ${problemData.problemStatement}
+${problemData.yourCode ? `USER'S CODE:\n\`\`\`${problemData.language}\n${problemData.yourCode}\n\`\`\`` : ''}
+${problemData.testCases ? `TEST CASES: ${problemData.testCases}` : ''}`;
+    }
+
+    // Apply smart add-ons
+    const activeAddOns = Object.entries(addOns).filter(([, v]) => v).map(([k]) => k);
+    if (activeAddOns.length > 0) {
+      prompt += `\n\nADDITIONAL INSTRUCTIONS based on selected add-ons:\n`;
+      if (addOns["Explain Like I'm 5"]) prompt += '- Explain everything in very simple, everyday language as if explaining to a beginner.\n';
+      if (addOns['Interview Perspective']) prompt += '- Frame the explanation as if the user will present this in a technical interview.\n';
+      if (addOns['Show Only Mistake']) prompt += '- Focus primarily on the mistake and the fix. Keep other sections brief.\n';
+      if (addOns['Include Code Comments']) prompt += '- Add detailed inline comments in any code you provide.\n';
+    }
+
+    return prompt;
+  }
 
   const handleProblemSubmit = async (problemData) => {
     setLoading(true);
-
-    // Simulate API call to AI backend
-    // In production, this would call your backend API with the master prompt
-    setTimeout(() => {
-      // Mock response structure - replace with actual API call
-      const mockResponse = {
-        understanding: `I need to analyze a ${problemData.type} problem. Here's what I understand about your issue...`,
-        analysis: [
-          'Key observation 1: The problem involves X',
-          'Key observation 2: You\'ve attempted Y',
-          'Key observation 3: The issue stems from Z'
-        ],
-        mistake: `The main issue is that your approach doesn\'t account for edge cases. Specifically, when the input is ${problemData.type === 'code' ? 'empty or null' : 'undefined or zero'}, the logic fails.`,
-        solution: problemData.type === 'code' 
-          ? `function solution(input) {
-  // Add null/empty check
-  if (!input || input.length === 0) return [];
-  
-  // Your corrected logic here
-  return processedResult;
-}`
-          : `The correct approach is to use the proper formula/method:
-- Step 1: Identify the pattern
-- Step 2: Apply the formula correctly
-- Step 3: Verify with test cases`,
-        explanation: [
-          '1. First, we validate the input to prevent null errors',
-          '2. Then we apply the core logic',
-          '3. Finally, we return the properly formatted result',
-          `4. This works because it handles ${problemData.type === 'code' ? 'all data types' : 'all cases'}`
-        ],
-        tips: [
-          '💡 Always validate inputs before processing',
-          '💡 Test edge cases: empty, null, minimum values',
-          '💡 Consider time and space complexity',
-          '💡 Add comments for future reference'
-        ],
-        smartAddOns: smartAddOns
-      };
-
-      setAiResponse(mockResponse);
+    setError(null);
+    try {
+      const prompt = buildDebugPrompt(problemData, smartAddOns);
+      const result = await askGeminiJSON(prompt);
+      result.smartAddOns = smartAddOns;
+      setAiResponse(result);
+    } catch (err) {
+      console.error('Gemini API error:', err);
+      setError(err.message || 'Failed to get AI response. Please try again.');
+    } finally {
       setLoading(false);
-    }, 2000);
+    }
   };
 
   return (
@@ -139,6 +177,38 @@ export default function ThinkingDebugger() {
               <MixedMode onSubmit={handleProblemSubmit} />
             )}
           </>
+        )}
+
+        {/* Error Display */}
+        {error && !loading && (
+          <div style={{
+            maxWidth: '800px',
+            margin: '20px auto',
+            padding: '20px',
+            backgroundColor: '#fff5f5',
+            border: '2px solid #fed7d7',
+            borderRadius: '12px',
+            textAlign: 'center'
+          }}>
+            <p style={{ color: '#c53030', fontWeight: '600', margin: '0 0 12px 0' }}>
+              Something went wrong
+            </p>
+            <p style={{ color: '#742a2a', margin: '0 0 16px 0', fontSize: '14px' }}>{error}</p>
+            <button
+              onClick={() => { setError(null); setProblemType(null); }}
+              style={{
+                padding: '10px 20px',
+                backgroundColor: '#c53030',
+                color: 'white',
+                border: 'none',
+                borderRadius: '8px',
+                cursor: 'pointer',
+                fontWeight: '600'
+              }}
+            >
+              Try Again
+            </button>
+          </div>
         )}
 
         {/* AI Response Display */}

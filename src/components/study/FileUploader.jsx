@@ -28,12 +28,15 @@ export default function FileUploader({ inputData, setInputData, onGenerate, setL
 
   const handleGenerate = async (mode='default') => {
     setLoading(true);
-    const p = await generateProjectFromContent({ content: inputData.pastedText, subject: inputData.subject }, { ...inputData, mode });
-    // small delay to feel interactive
-    setTimeout(()=>{
+    try {
+      const p = await generateProjectFromContent({ content: inputData.pastedText, subject: inputData.subject }, { ...inputData, mode });
       onGenerate(p);
+    } catch (err) {
+      console.error('Project generation failed:', err);
+      alert('Failed to generate project. Please try again.');
+    } finally {
       setLoading(false);
-    }, 700);
+    }
   };
 
   return (
